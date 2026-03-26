@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Calculadora de Matrices Pro</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/11.8.0/math.js"></script>
+    <style>
+        .matrix-input { width: 60px; text-align: center; border-radius: 4px; border: 1px solid #ccc; padding: 5px; }
+        .result-area { background: #f9fafb; border-left: 4px solid #3b82f6; }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen p-4 md:p-10">
+    <div class="max-w-5xl mx-auto bg-white shadow-2xl rounded-xl p-6">
+        <h1 class="text-3xl font-bold text-gray-800 mb-6 text-center border-b pb-4">Resolución de Sistemas Lineales</h1>
+        
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+            <div class="space-y-4">
+                <label class="block font-semibold">Tamaño de Matriz (n x n):</label>
+                <input type="number" id="matrixSize" min="2" max="6" value="3" 
+                       class="w-full p-2 border rounded focus:ring-2 focus:ring-blue-400 outline-none"
+                       onchange="generateMatrix()">
+                
+                <label class="block font-semibold">Método:</label>
+                <select id="method" class="w-full p-2 border rounded bg-white">
+                    <optgroup label="Directos (Factorización)">
+                        <option value="doolittle">Doolittle (LU)</option>
+                        <option value="crout">Crout</option>
+                        <option value="cholesky">Cholesky</option>
+                    </optgroup>
+                    <optgroup label="Iterativos">
+                        <option value="jacobi">Jacobi</option>
+                        <option value="seidel">Gauss-Seidel</option>
+                    </optgroup>
+                </select>
+
+                <div id="iterativeParams" class="hidden space-y-2 p-3 bg-blue-50 rounded">
+                    <label class="text-sm font-medium">Tolerancia:</label>
+                    <input type="number" id="tol" value="0.0001" step="0.0001" class="w-full p-1 border rounded text-sm">
+                    <label class="text-sm font-medium">Iteraciones máx:</label>
+                    <input type="number" id="maxIter" value="100" class="w-full p-1 border rounded text-sm">
+                </div>
+
+                <button onclick="solveSystem()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded transition duration-200">
+                    RESOLVER SISTEMA
+                </button>
+            </div>
+
+            <div class="md:col-span-2 overflow-x-auto">
+                <p class="font-semibold mb-2">Ingresa los coeficientes [A] | [b]:</p>
+                <div id="matrixContainer" class="inline-block p-2 bg-gray-50 rounded shadow-inner">
+                    </div>
+            </div>
+        </div>
+
+        <div id="result" class="result-area p-5 hidden">
+            <h2 class="text-xl font-bold mb-3 text-blue-800">Resultado:</h2>
+            <div id="solutionOutput" class="font-mono text-sm overflow-x-auto whitespace-pre"></div>
+        </div>
+    </div>
+
+    <script>
+        document.getElementById('method').addEventListener('change', function() {
+            const iterative = ['jacobi', 'seidel'].includes(this.value);
+            document.getElementById('iterativeParams').classList.toggle('hidden', !iterative);
+        });
+
+        function generateMatrix() {
+            const n = parseInt(document.getElementById('matrixSize').value);
+            if(n > 6) return alert("Máximo 6x6");
+            
+            let html = '<table class="border-separate border-spacing-2">';
+            for(let i=0; i<n; i++) {
+                html += '<tr>';
+                for(let j=0; j<n; j++) {
+                    html += `<td><input type="number" step="any" class="matrix-input a-val" data-row="${i}" data-col="${j}" placeholder="a${i+1}${j+1}"></td>`;
+                }
+                html += '<td class="border-l-2 border-gray-400 px-2 font-bold">|</td>';
+                html += `<td><input type="number" step="any" class="matrix-input b-val" data-row="${i}" placeholder="b${i+1}"></td>`;
+                html += '</tr>';
+            }
+            html += '</table>';
+            document.getElementById('matrixContainer').innerHTML = html;
+        }
+
+        function solveSystem() {
+            const n = parseInt(document.getElementById('matrixSize').value);
+            const method = document.getElementById('method').value;
+            const A = Array.from({length: n}, () => Array(n).fill(0));
+            const b = Array(n).fill(0);
+
+            // Poblar A y b
+            document.querySelectorAll('.a-val').forEach(input => {
+                A[parseInt(input.dataset.row)][parseInt(input.dataset.col)] = parseFloat(input.value) || 0;
+            });
+            document.querySelectorAll('.b-val').forEach(input => {
+                b[parseInt(input.dataset.row)] = parseFloat(input.value) || 0;
+            });
+
+            const resultDiv = document.getElementById('result');
+            const output = document.getElementById('solutionOutput');
+            resultDiv.classList.remove('hidden');
+            output.innerHTML = "Calculando...";
+
+            try {
+                let solution;
+                switch(method) {
+                    case 'doolittle': solution = solveLU(A, b, 'doolittle'); break;
+                    case 'crout': solution = solveLU(A, b, 'crout'); break;
+                    case 'cholesky': solution = solveCholesky(A, b); break;
+                    case 'jacobi': solution = solveIterative(A, b, 'jacobi'); break;
+                    case 'seidel': solution = solveIterative(A, b, 'seidel'); break;
+                }
+                output.innerHTML = solution;
+            } catch (e) {
+                output.innerHTML = `<span class="text-red-500 font-bold">Error: ${e.message}</span>`;
+            }
+        }
+
+        // --- Lógica de Métodos ---
+
+        function solveLU(A, b, type) {
+            const n = A.length;
+            let L = Array.from({length: n}, (_, i) => Array(n).fill(i === i && type === 'doolittle' ? (0) : 0));
+            let U = Array.from({length: n}, () => Array(n).fill(0));
+
+            for (let i = 0; i < n; i++) {
+                if(type === 'doolittle') L[i][i] = 1;
+                if(type === 'crout') U[i][i] = 1;
+            }
+
+            for (let i = 0; i < n; i++) {
+                for (let k = i; k < n; k++) {
+                    let sum = 0;
+                    for (let j = 0; j < i; j++) sum += (L[i][j] * U[j][k]);
+                    if(type === 'doolittle') U[i][k] = A[i][k] - sum;
+                    else L[k][i] = A[k][i] - sum;
+                }
+                for (let k = i + 1; k < n; k++) {
+                    let sum = 0;
+                    for (let j = 0; j < i; j++) sum += (L[k][j] * U[j][i]);
+                    if(type === 'doolittle') L[k][i] = (A[k][i] - sum) / U[i][i];
+                    else U[i][k] = (A[i][k] - sum) / L[i][i];
+                }
+            }
+            return formatSolution(forwardSubstitute(L, b), backwardSubstitute(U, forwardSubstitute(L, b)), "L y U calculadas exitosamente.");
+        }
+
+        function solveCholesky(A, b) {
+            const n = A.length;
+            let L = Array.from({length: n}, () => Array(n).fill(0));
+            for (let i = 0; i < n; i++) {
+                for (let j = 0; j <= i; j++) {
+                    let sum = 0;
+                    for (let k = 0; k < j; k++) sum += L[i][k] * L[j][k];
+                    if (i === j) {
+                        const val = A[i][i] - sum;
+                        if(val < 0) throw new Error("La matriz no es definida positiva.");
+                        L[i][j] = Math.sqrt(val);
+                    } else {
+                        L[i][j] = (A[i][j] - sum) / L[j][j];
+                    }
+                }
+            }
+            const y = forwardSubstitute(L, b);
+            const x = backwardSubstitute(transpose(L), y);
+            return formatSolution(y, x, "Factorización de Cholesky finalizada.");
+        }
+
+        function solveIterative(A, b, type) {
+            const n = A.length;
+            const tol = parseFloat(document.getElementById('tol').value);
+            const max = parseInt(document.getElementById('maxIter').value);
+            let x = Array(n).fill(0);
+            let iter = 0;
+            let error = 1;
+
+            while (error > tol && iter < max) {
+                let xOld = [...x];
+                for (let i = 0; i < n; i++) {
+                    let sum = 0;
+                    for (let j = 0; j < n; j++) {
+                        if (i !== j) sum += A[i][j] * (type === 'jacobi' ? xOld[j] : x[j]);
+                    }
+                    x[i] = (b[i] - sum) / A[i][i];
+                }
+                error = Math.max(...x.map((val, i) => Math.abs(val - xOld[i])));
+                iter++;
+            }
+            return `Iteraciones: ${iter}\nError final: ${error.toFixed(6)}\n\nSolución:\n${x.map((v, i) => `x${i+1} = ${v.toFixed(4)}`).join('\n')}`;
+        }
+
+        // --- Helpers ---
+        function forwardSubstitute(L, b) {
+            const n = L.length;
+            const y = Array(n).fill(0);
+            for (let i = 0; i < n; i++) {
+                let sum = 0;
+                for (let j = 0; j < i; j++) sum += L[i][j] * y[j];
+                y[i] = (b[i] - sum) / L[i][i];
+            }
+            return y;
+        }
+
+        function backwardSubstitute(U, y) {
+            const n = U.length;
+            const x = Array(n).fill(0);
+            for (let i = n - 1; i >= 0; i--) {
+                let sum = 0;
+                for (let j = i + 1; j < n; j++) sum += U[i][j] * x[j];
+                x[i] = (y[i] - sum) / U[i][i];
+            }
+            return x;
+        }
+
+        function transpose(M) {
+            return M[0].map((_, colIndex) => M.map(row => row[colIndex]));
+        }
+
+        function formatSolution(y, x, msg) {
+            return `${msg}\n\nResultados Finales:\n${x.map((v, i) => `x${i+1} = ${v.toFixed(4)}`).join('\n')}`;
+        }
+
+        // Inicializar
+        generateMatrix();
+    </script>
+</body>
+</html>
